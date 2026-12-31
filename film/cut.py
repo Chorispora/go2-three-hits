@@ -1,208 +1,96 @@
-"""Generate the short film from simulation traces. macOS, Metal, ffmpeg, Pillow."""
-from scene import *
-from PIL import ImageDraw,ImageFont
+"""Uninterrupted 1x camera on one measured run, followed by a finish hold."""
+from scene import Scene, DIR
+from PIL import Image, ImageFont, ImageDraw
 from functools import lru_cache
-import glob, math, csv, os, json, wave, tempfile
-from collections import Counter
+import csv, json, glob, math, numpy as np, wave, tempfile, subprocess, sys
+from pathlib import Path
+
 W,H=1920,1080
 FPS=50
-BG='#0A111B'; LO='#9DAFC3'; FG='#F4F8FF'; GREEN='#C4FA54'; ORANGE='#FF6846'; LINE='#2D3A49'
-HEAD=160
-BEND=240
-TOE=185
-RACE=515
-END=225
-PARTS=np.cumsum([0,HEAD,BEND,TOE,RACE,END])
-ALL=int(PARTS[-1])
-D=(DIR.parent/'results/frozen')
-PF=glob.glob('/System/Library/AssetsV2/com_apple_MobileAsset_Font*/*/AssetData/PingFang.ttc')[0]
-@lru_cache(maxsize=None)
-def font(size,face='c'):
-    f,n={'c':(PF,11),'p':(PF,7),'m':('Menlo.ttc',1),'r':('Menlo.ttc',0),
-         'n':('HelveticaNeue.ttc',1),'d':('Avenir Next Condensed.ttc',9)}[face]
-    return ImageFont.truetype(f if f==PF else '/System/Library/Fonts/'+f,size,index=n)
-def txt(x,y,s,size,face='c',col=FG,anchor='ls'):
-    draw.text((x,y),s,font=font(size,face),anchor=anchor,fill=col)
-def rect(x,y,w,h,col):draw.rectangle((round(x),round(y),round(x+w),round(y+h)),fill=col)
-def plot(points,col,w=4):
-    if len(points)>1:draw.line(points,fill=col,width=w,joint='curve')
-def header(label,right,split=False):
-    for i in range(3):
-        x=62+i*16
-        draw.polygon([(x,76),(x+10,76),(x+24,46),(x+14,46)],fill=GREEN)
-    txt(132,74,'GO2',38,'d')
-    txt(225,72,'/',26,'r',LO)
-    txt(263,72,label,25,'m')
-    txt(W-60,72,right,26,'p',FG,'rs')
-def setimage(base):
-    global im,draw
-    im=base
-    draw=ImageDraw.Draw(im)
+data=np.load(DIR.parent/'traces/course-90031000.npz',allow_pickle=False)
+cfg=json.loads(str(data['config']))
+r=json.loads(str(data['summary']))
+assert r['ok'] and r['seed']==90031000
+trace=np.column_stack([data['time'],data['qpos'],data['qvel'],
+                       data['input_packet'],data['applied_torque'],data['normal_impulse']])
+hits=np.array([r['t1'],r['t2'],r['t3']])
+N=math.ceil(r['time']*FPS)
+total=N+75
+bg='#07111E'; fg='#FFFFFF'; accent='#C6FA52'
+pf=glob.glob('/System/Library/AssetsV2/com_apple_MobileAsset_Font*/*/AssetData/PingFang.ttc')[0]
 @lru_cache(None)
-def mask(top,bottom):
+def font(s,k):
+    face,idx={'cn':(pf,11),'en':('HelveticaNeue.ttc',1),'label':('HelveticaNeue.ttc',10),
+              'mark':('Avenir Next Condensed.ttc',9),'num':('Menlo.ttc',1)}[k]
+    return ImageFont.truetype(face if face==pf else '/System/Library/Fonts/'+face,s,index=idx)
+
+def ease(x):
+    v=max(0,min(1,x))
+    return v*v*(3-2*v)
+def key(t,frames):
+    for (t0,y0),(t1,y1) in zip(frames,frames[1:]):
+        if t<=t1:return y0+(y1-y0)*ease((t-t0)/(t1-t0))
+    return frames[-1][-1]
+def camera(viewer, row):
+    t,x,y=row[:3]
+    # The camera follows the observation only. No physics or contact edits.
+    angle=math.radians(key(t,[(0,-76),(2.8,-27),(5.40,27),(7.45,-12),(9.59,40)]))
+    arm=key(t,[(0,1.47),(1.4,1.39),(2.45,1.34),(3.9,1.49),(5.3,1.37),(7.85,1.30),(9.59,1.41)])
+    eyeZ=key(t,[(0,.83),(1.1,.87),(2.82,1.28),(4.15,.97),(5.35,1.10),(7.88,1.29),(9.59,.83)])
+    fov=key(t,[(0,46),(1.50,39),(2.54,38.5),(3.8,34.0),(5.4,36.5),(7.7,39),(9.59,34.5)])
+    focus=key(t,[(0,.243),(1.55,.16),(2.82,.14),(4.1,.206),(5.32,.26),(7.9,.15),(9.59,.183)])
+    ahead=key(t,[(0,.185),(1.8,.062),(2.9,.065),(4.0,.115),(5.4,.015),(6.6,.13),(7.8,.07),(9.59,.055)])
+    return viewer.draw(row,[x+arm*math.sin(angle),-arm*math.cos(angle)+y*.26,eyeZ],
+                       [x+ahead,y*.24,focus],fov)
+@lru_cache(None)
+def gradient():
     y=np.arange(H)
-    a=np.maximum(np.clip(1-y/top,0,1)**1.4*.93,np.clip(1-(H-y)/bottom,0,1)**1.15)
-    return Image.fromarray(np.repeat((255*a).astype('uint8')[:,None],W,1))
-def shade(base,top,bottom):
-    base.paste((5,12,22),(0,0,W,H),mask(top,bottom))
-    setimage(base)
-def pos(a,t):
-    return a[min(len(a)-1,max(0,round(t*500)-1))]
-def tilt(row):
-    return math.degrees(math.acos(min(1.,1-2*(row[5]**2+row[6]**2))))
-def clip(t):
-    return max(0,min(1,t))
-def count(p,g):
-    path='final' if p=='policy' else 'versions'
-    rows=list(csv.DictReader((D/(path+'.csv')).open()))
-    rows=[a for a in rows if a['group']==g and a['policy']==p]
-    assert len(rows)==500
-    return sum(int(a['ok']) for a in rows)
-w0=count('v0','course')
-wins=[count('policy',g) for g in ('course','unitree','stock','stress')]
-@lru_cache(None)
-def trail(seed,policy='policy.cpp',group='course'):
-    r,a=run(seed,policy,group,record=True)
-    return r,a
-def axes(cam,row,dx,dy,z,focus,offset,fov,ytrack=.4):
-    x=row[1];y=row[2]*ytrack
-    return cam.draw(row,[x+dx,y+dy,z],[x+offset,y,focus],fov)
-def compare(cam,a,b,t1,t2,toe=False):
-    r1=pos(a,t1);r2=pos(b,t2)
-    setimage(Image.new('RGB',(W,H),BG))
-    header('HEURISTIC LEARNING','MuJoCo 仿真    /    开发回放')
-    txt(59,171,'脚尖卡住时，先收腿再迈步' if toe else '同一条跑道，同一组摆锤',61)
-    txt(1857,163,'同一时刻对比   ·   0.5×' if toe else '按首次碰撞对齐   ·   0.5×',31,'p',LO,'rs')
-    for i,r in enumerate([r1,r2]):
-        x=56+i*916
-        col=[ORANGE,GREEN][i]
-        if toe:
-            view=axes(cam,r,.13,-1.21,.53,.21,.01,36,.85)
-        else:
-            view=axes(cam,r,1.18,-1.12,.91,.34,.025,33,.72)
-        im.paste(view,(x,214))
-        rect(x,214,890,5,col)
-        rect(x,214,130,77,BG)
-        txt(x+16,271,('V5' if toe else 'V2') if i==0 else 'V6',51,'d',col)
-        if toe:
-            val='%.2f m'%r[1]
-            label='前进距离'
-            detail='持续前推，后脚卡在板缝' if i==0 else '检测到受力，先向后收腿'
-        else:
-            val='%.1f°'%tilt(r)
-            label='机身倾角'
-            detail='侧倾后失去支撑' if i==0 else '降低机身，扩大支撑范围'
-        txt(x+3,958,detail,36,'c')
-        txt(x+886,960,val,50,'m',col,'rs')
-        txt(x+884,1012,label,27,'p',LO,'rs')
-        if not toe and i==0 and t1>=a[-1,0]:
-            rect(x+612,790,261,69,'#C83D26')
-            txt(x+744,837,'倾角超过 55°',34,'c',FG,'ms')
-        if not toe and i==1 and t2>b[0,0]+3.77:
-            rect(x+666,790,206,69,GREEN)
-            txt(x+769,837,'继续前进',34,'c',BG,'ms')
-    txt(59,1021,'SEED 32140023' if toe else 'SEED 73',24,'r',LO)
-    txt(975,1021,'500 Hz    /    12 MOTORS',24,'r',LO)
-
-def setup(idx):
-    global viewer
-    if idx==0:viewer=Scene(design(90031000))
-    if idx==1:viewer=Scene(design(73),890,670)
-    if idx==2:viewer=Scene(design(32140023),890,670)
-    if idx==3:viewer=Scene(design(90031000))
-    if idx==4:viewer=Scene(design(90031000),902,734)
-def compose(j):
-    part=int(np.searchsorted(PARTS[1:],j,side='right'))
-    k=j-PARTS[part]
-    u=k/(PARTS[part+1]-PARTS[part]-1)
-    t=k/FPS
-    if part==0:
-        r,a=trail(90031000)
-        row=pos(a,r['t2']-.20+t*.25)
-        # A slow pass around the second bob.
-        base=axes(viewer,row,1.22-.51*u,-.98-.19*u,1.02-.18*u,.269-.12*min(1.,u*2.5),.102,37-1.6*u,.25)
-        shade(base,242,428)
-        header('HEURISTIC LEARNING','MuJoCo 仿真    /    0.25×')
-        rect(66,835,8,145,GREEN)
-        txt(106,899,'被撞三次，还能走直线吗？',78)
-        txt(107,974,'4,195 字节的 C++ 控制器    /    无神经网络',40,'p')
-    elif part==1:
-        r,a=trail(73,'history/v2.cpp')
-        q,b=trail(73)
-        compare(viewer,a,b,r['t1']-.45+.5*t,q['t1']-.45+.5*t)
-    elif part==2:
-        _,a=trail(32140023,'history/v5.cpp')
-        _,b=trail(32140023)
-        compare(viewer,a,b,1.25+.5*t,1.25+.5*t,True)
-    elif part==3:
-        r,a=trail(90031000)
-        row=pos(a,t+.01)
-        u=min(k/479.,1.)
-        sway=math.sin(u*math.pi)
-        dx=.94+.32*math.cos(1.84*math.pi*u)
-        base=axes(viewer,row,dx,-1.39,1.03+.36*sway,.28,.114,35.5+.6*sway,.24)
-        shade(base,225,290)
-        header('SEED 90031000','MuJoCo 仿真    /    全程原速' if k<480 else 'MuJoCo 仿真    /    终点定格')
-        cfg=design(90031000)
-        for l in range(3):
-            x=59+l*190
-            hit=row[-3+l]>=.5
-            if r['release'+str(l+1)]<=row[0]<r['t'+str(l+1)]: color=ORANGE
-            else: color=GREEN if hit else FG
-            rect(x,112,175,60,BG)
-            rect(x,112,7,60,color)
-            txt(x+25,154,'%.2f kg'%cfg['mass'][l],31,'m',color)
-        active=np.argmax([r['t'+str(l+1)]<=row[0]<r['t'+str(l+1)]+.58 for l in range(3)])
-        elapsed=row[0]-r['t'+str(active+1)]
-        if 0<=elapsed<.58:
-            rect(59+190*active,172,175,45,GREEN)
-            txt(146+190*active,205,'接触',25,'c',BG,'ms')
-        txt(61,966,'%.2f'%max(row[1],0),64,'m')
-        txt(235,966,'/ 6.40 m',32,'m',FG)
-        txt(961,961,'已承受 %d / 3 次撞击'%sum(row[-3:]>=.5) if (row[-3:]>=.5).any() else '行进中',38,'c',FG,'ms')
-        if row[1]>=6.4:
-            rect(824,905,274,76,GREEN)
-            txt(961,958,'通过终点',40,'c',BG,'ms')
-        txt(1858,966,'%05.2f s'%row[0],52,'m',FG,'rs')
-        rect(64,1006,1793,7,'#748297')
-        rect(64,1006,1793*clip(row[1]/6.4),7,GREEN)
-        for x in STATIONS:
-            j0=64+1793*x/6.4
-            rect(j0-4,998,8,23,FG)
+    alpha=np.maximum(np.clip(1-y/235,0,1)**1.25*.92,np.clip(1-(H-y)/304,0,1)**1.08*.96)
+    return Image.fromarray(np.repeat((255*alpha).astype('uint8')[:,None],W,1))
+def frame(viewer,i):
+    row=trace[min(i*10+4,len(trace)-1)]
+    t,x,y=row[:3]
+    shot=camera(viewer,row)
+    shot.paste((3,9,17),(0,0,W,H),gradient())
+    d=ImageDraw.Draw(shot)
+    def text(x,y,st,size,k='cn',fill=fg,anchor='ls'):
+        d.text((x,y),st,font=font(size,k),fill=fill,anchor=anchor)
+    def box(x,y,w,h,c):
+        d.rectangle((x,y,x+w,y+h),fill=c)
+    for n in range(3):
+        u=62+n*15
+        d.polygon([(u,81),(u+9,81),(u+23,49),(u+14,49)],fill=accent)
+    text(127,82,'Go2',48,'mark')
+    box(224,49,2,34,'#B3BFCD')
+    text(251,79,'无神经网络控制',35)
+    text(W-60,79,'MuJoCo 仿真   ·   原速' if i<N else 'MuJoCo 仿真   ·   终点',32,anchor='rs')
+    text(60,984,f'{max(x,0):.2f}',61,'num')
+    text(225,984,'/ 6.40 m',34,'en')
+    text(W-63,984,f'{t:.2f} s',52,'num',anchor='rs')
+    if i<N-1:
+        text(636,978,'摆锤',35,'cn',fg,'rs')
+        for index,mass in enumerate(cfg['mass']):
+            mid=1005+(index-1)*226
+            hit=row[94+index]>=.5
+            color=accent if hit else fg
+            text(mid,978,f'{mass:.2f} kg',39,'num',color,'ms')
+            if index<2: box(mid+113,953,2,26,'#9AACBD')
     else:
-        r,a=trail(90031000)
-        row=pos(a,7.39+t*.38)
-        setimage(Image.new('RGB',(W,H),BG))
-        header('TEST REPORT','仿真结果    /    尚未上真机')
-        base=axes(viewer,row,1.25,-.88,1.09,.32,.03,38,.38)
-        im.paste(base,(959,180))
-        rect(959,180,902,6,GREEN)
-        txt(62,205,'冻结代码后，四组复测',55)
-        txt(56,388,'{:,}'.format(sum(wins)),163,'n',GREEN)
-        txt(535,383,'/ 2,000',65,'n',FG)
-        txt(63,459,'每组使用相同的 500 个新随机种子',33,'p',LO)
-        for i,(title,stat) in enumerate(zip(['标准跑道','宇树模型','低摩擦地面','延迟、负载和传感器噪声'],wins)):
-            y=555+103*i
-            rect(65,y-51,805,2,LINE)
-            txt(64,y+15,title,36,'c')
-            txt(860,y+15,f'{stat} / 500',38,'m',FG,'rs')
-        rect(65,946,1795,2,LINE)
-        txt(65,1014,f'标准跑道从第一版的 {w0}/500 提高到 {wins[0]}/500',36)
-        txt(1860,1011,'V6   /   343ede7',28,'m',LO,'rs')
-    return im
-
-if __name__=='__main__' and len(sys.argv)==1:
-    for i,jj in enumerate(([0,59,109],[95,217],[110],[2,122,140,170,264,380,465],[47])):
-        setup(i)
-        for j in jj:
-            image=compose(PARTS[i]+j)
-            image.resize((960,540),Image.Resampling.LANCZOS).save(DIR.parent.parent/f'shot{i}_{j}.jpg',quality=93)
-
+        text(960,980,f'3 次侧撞    ·    终点偏差 {abs(y)*1000:.0f} mm',45,'cn',accent,'ms')
+    left=63; span=W-2*left
+    box(left,1015,span,5,'#778496')
+    box(left,1015,round(span*min(1,max(x,0)/6.4)),5,accent)
+    for idx,hit in enumerate(hits):
+        px=left+round(span*trace[round(hit*500)-1,1]/6.4)
+        color=accent if row[94+idx]>=.5 else fg
+        rad=8+round(6*max(0,1-abs((t-hit)/.17)))
+        d.ellipse((px-rad,1017-rad,px+rad,1017+rad),fill=color)
+    return shot
 # Foley only. Short non-musical contact and friction bursts from measured events.
 def foley(path):
     rate=48000
     rng=np.random.default_rng(4381)
-    sound=np.zeros((round(ALL/FPS*rate),2))
+    sound=np.zeros((round(total/FPS*rate),2))
     def noise(n,size):
         w=np.hanning(size)
         return np.convolve(rng.normal(size=n),w/np.linalg.norm(w),mode='same')
@@ -221,36 +109,19 @@ def foley(path):
         y*=1-np.exp(-t*3000)
         put(sec,y,vol,pan)
         put(sec+.048,y,vol*.14,-pan)
-    def score(part,key,begin,speed,gain,pan):
-        r,a=trail(*key)
-        start=PARTS[part]/FPS
-        dur=(PARTS[part+1]-PARTS[part])/FPS
-        for i in range(3):
-            at=(r[f't{i+1}']-begin)/speed
-            if r[f't{i+1}']<0 or not 0<=at<dur:continue
-            when=at+start
-            t=np.arange(round(rate*.37))/rate
-            put(when-.33,noise(len(t),77)*np.sin(t*np.pi/.37)**2,.07*gain,pan)
-            impact(when,gain*.72,pan,True)
-        prev=-1
-        for k in np.flatnonzero((a[1:,78:82].max(axis=1)>96)&(a[:-1,78:82].max(axis=1)<=96))+1:
-            at=(a[k,0]-begin)/speed
-            if not 0<=at<dur or at-prev<.087:continue
-            prev=at
-            impact(start+at,gain*min(.14,np.max(a[k:k+6,78:82])*.00065),pan,False)
-    key=(90031000,)
-    main,_=trail(*key)
-    score(0,key,main['t2']-.20,.25,1,0)
-    for side,version in [(-.63,'history/v2.cpp'),(.63,'policy.cpp')]:
-        r,_=trail(73,version)
-        score(1,(73,version),r['t1']-.45,.5,.53,side)
-    score(2,(32140023,'history/v5.cpp'),1.25,.5,.60,-.6)
-    score(2,(32140023,),1.25,.5,.60,.6)
-    score(3,key,.01,1,.86,.0)
-    score(4,key,7.39,.38,.48,.45)
-    for j in PARTS[1:-1]:
-        t=np.arange(round(rate*.23))/rate
-        put(j/FPS-.126,noise(len(t),83)*np.sin(t*np.pi/.23)**3,.06,0)
+
+    for i,hit in enumerate(hits):
+        t=np.arange(round(rate*.37))/rate
+        pan=-.5*cfg['sides'][i]
+        put(hit-.33,noise(len(t),77)*np.sin(t*np.pi/.37)**2,.065,pan)
+        impact(hit,.61,pan,True)
+    prev=-1
+    f=trace[:,78:82].max(axis=1)
+    for k in np.flatnonzero((f[1:]>96)&(f[:-1]<=96))+1:
+        sec=trace[k,0]
+        if sec-prev<.087: continue
+        prev=sec
+        impact(sec,min(.13,np.max(f[k:k+6])*.00063),.0,False)
     sound=np.tanh(sound*1.9)
     sound[-rate//3:]*=np.linspace(1,0,rate//3)[:,None]
     with wave.open(str(path),'wb') as w:
@@ -266,11 +137,11 @@ def render(dest):
              '-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','160k','-movflags','+faststart',str(dest)]
         proc=subprocess.Popen(cmd,stdin=subprocess.PIPE)
         try:
-            for part in range(5):
-                setup(part)
-                for j in range(PARTS[part],PARTS[part+1]):
-                    if j%100==0:print(j,ALL,flush=True)
-                    proc.stdin.write(compose(j).tobytes())
+            viewer=Scene(cfg)
+            for j in range(total):
+                if j<N: last=frame(viewer,j).tobytes()
+                elif j==N: last=frame(viewer,N).tobytes()
+                proc.stdin.write(last)
         finally:
             proc.stdin.close()
             if proc.wait()!=0: raise RuntimeError('ffmpeg failed')
