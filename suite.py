@@ -5,9 +5,9 @@ from pathlib import Path
 from sim import ROOT, design
 from evaluate import batch
 
-START=32140000
+START=90031000
 COUNT=500
-POLICIES=[f'history/v{n}.cpp' for n in range(5)]+['policy.cpp']
+POLICIES=[f'history/v{n}.cpp' for n in range(6)]+['policy.cpp']
 GROUPS=['unitree','stock','stress']
 
 def digest(path):

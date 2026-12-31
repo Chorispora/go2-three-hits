@@ -37,3 +37,14 @@ and gates, so their denominators must not be presented as independent seeds.
 Include every outcome, even if the pendulum misses. No on-course reinitialization
 or post-test changes. Provide the full scenario definitions and aggregate contact
 impulses. The software stays offline. No physical trials are scheduled by this code.
+
+## Second preregistered freeze after diagnosing the V5 failures
+
+All of the V5 suite above is preserved in results/frozen_v5, including the
+original manifest. Its first 160 course seeds were reused to test the toe
+release change. They are **not** held out for V6. No changes to the simulator,
+metrics, test distributions or time/position limits. Final V6 (U in the search)
+uses active thigh retraction if a foot is loaded mid-swing. Test all four
+conditions on 500 new seeds 90031000 through 90031499 inclusive. Repeat
+V0–V5 on the primary course for each of those same 500 seeds. This is the
+reporting suite. Include all runs without filtering.

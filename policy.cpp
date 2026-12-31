@@ -67,6 +67,10 @@ struct Policy {
                 int j=3*i+k;
                 double desired=t>0 ? clamp((cmd[k]-prev[j])/dt,-15.,15.):0.;
                 double u=ff[k]+115*(cmd[k]-q[j])+3.5*(desired-dq[j])+0.88*desired;
+                // Loaded during swing? Back the toe out of the joint between
+                // tiles before asking it to move forward again.
+                if(f>0.15 && f<0.49 && s[34+i]>32 && k==1)
+                    u=std::max(u,12.);
                 double limit=k==2 ? 45.43:23.7;
                 out[j]=clamp(u,-limit,limit);
                 prev[j]=cmd[k];
