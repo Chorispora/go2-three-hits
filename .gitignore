@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.so
+*.dylib
+*.mjb
+*.npz
+*.mp4
+*.tmp
+.build/

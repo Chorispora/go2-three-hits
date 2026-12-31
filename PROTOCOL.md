@@ -1,0 +1,21 @@
+# Three hits / Go2 • simulation protocol (before controller trials)
+
+Drive down a narrow lane of uneven slabs. Three independently hinged pendulums
+are released by spatial gates. A run counts only if all three actually strike
+the robot. No state resets during a run, no stabilizing wrench on the robot.
+
+* Complete 6.40 m in ≤12.5 s. Require the base centre to remain within ±0.60 m
+  of the lane centre, and finish within ±0.30 m. No torso or head contact with
+  the terrain, no tilt past 55°, no base below 0.16 m relative to the datum.
+* At least 0.5 N s of normal contact impulse per bob against robot geoms.
+  Count the forces from the collision solver, not just overlap.
+* The controller receives IMU and leg sensor information only. The heading
+  reference is the positive X direction on the course. It must run without
+  a terrain map, gate state, ground-truth base position or linear velocity.
+  It outputs 12 motor torques. No trained model. No policy logic in the course.
+* Vary starting pose, surfaces, friction, impact side, timing and energy.
+  Keep development seeds separate. Freeze all details in git before running
+  at least 100 new paired trials. Publish failures and baselines, including
+  the first unassisted gait. Goal ≥90% in the simulation suite.
+* This protocol tests a virtual obstacle course, not the real-robot challenge.
+  Record physical trials separately. Do not count MuJoCo runs as real trials.
