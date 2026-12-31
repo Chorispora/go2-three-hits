@@ -19,3 +19,21 @@ the robot. No state resets during a run, no stabilizing wrench on the robot.
   the first unassisted gait. Goal ≥90% in the simulation suite.
 * This protocol tests a virtual obstacle course, not the real-robot challenge.
   Record physical trials separately. Do not count MuJoCo runs as real trials.
+
+## Frozen paired suite
+
+Final policy = V5. Independently sampled initial states from seeds 32140000
+through 32140499, inclusive. No development trials on these seeds. Same 500
+seeds for all four conditions, same pass rule. The conditions share poses
+and gates, so their denominators must not be presented as independent seeds.
+
+1. Primary course. Menagerie model with foot friction sampled from [0.65,1.0].
+   Repeat all five historical policies and the final policy on the same seeds.
+2. Unitree model with the same range of friction.
+3. Unitree model with original foot friction 0.40.
+4. Stress. Unitree with randomized damping, payload, friction, actuation delay
+   and observation error. All exact distributions are in sim.py.
+
+Include every outcome, even if the pendulum misses. No on-course reinitialization
+or post-test changes. Provide the full scenario definitions and aggregate contact
+impulses. The software stays offline. No physical trials are scheduled by this code.

@@ -172,6 +172,7 @@ def run(seed,policy='policy.cpp',group='course',record=False,debug=0):
             buf[k%lag]=sent
         else:
             lib.tick(ptr,sens,action)
+        if record: packet=(sensed if stress else obs).copy()
         mj.mj_step2(m,d)
         if debug and k%debug==0:
             print(f'{d.time:5.2f}',np.round(np.r_[q[:3],q[4:7]*114.59,vel[:3],d.sensordata[34:38]],2),np.round(impulse,2))
@@ -189,7 +190,7 @@ def run(seed,policy='policy.cpp',group='course',record=False,debug=0):
         tiltcos=1-2*(q[4]**2+q[5]**2)
         mincos=min(mincos,tiltcos)
         maxy=max(maxy,abs(q[1]))
-        if record: trace.append(np.concatenate(([d.time],q,vel,d.sensordata,d.ctrl,impulse)))
+        if record: trace.append(np.concatenate(([d.time],q,vel,packet,d.ctrl,impulse)))
         if not math.isfinite(q[0]+q[1]+q[2]+tiltcos) or abs(d.time-(k+1)*DT)>1e-6: failed='numerical'
         if q[2]<.16: failed=failed or 'low'
         if tiltcos<.5735764363510462: failed=failed or 'tilt'

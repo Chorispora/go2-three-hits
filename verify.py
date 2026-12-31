@@ -27,26 +27,15 @@ def check(group):
             assert a[-1,-3+j]>=.5 and r['t'+str(j+1)]>r['release'+str(j+1)]>0
     if not cfg['active']: assert not np.any(a[:,-3:])
     # Replay from just the sensor stream. The executable does not see the course.
-    if group!='stress':
-        lib=compile_policy()
-        controller=lib.create_policy()
-        outputs=np.zeros((len(a),12))
-        for obs,act in zip(a[:,44:82],outputs):
-            lib.tick(controller,obs.ctypes.data,act.ctypes.data)
-        lib.destroy_policy(controller)
-        # Accelerometer and touch are post-step measurements in the trace,
-        # so replay them with one tick of latency (initial obs from reset).
-        sensors=a[:,44:82].copy()
-        init=reset(m,cfg)
-        mj.mj_step1(m,init)
-        for sl in (slice(7,10),slice(34,38)):
-            sensors[1:,sl]=a[:-1,44:82][:,sl]
-            sensors[0,sl]=init.sensordata[sl]
-        controller=lib.create_policy()
-        for obs,act in zip(sensors,outputs):
-            lib.tick(controller,obs.ctypes.data,act.ctypes.data)
-        lib.destroy_policy(controller)
-        np.testing.assert_allclose(outputs,a[:,-15:-3],atol=1e-10,rtol=1.e-10)
+    lib=compile_policy()
+    outputs=np.zeros((len(a),12))
+    controller=lib.create_policy()
+    for obs,act in zip(a[:,44:82],outputs):
+        lib.tick(controller,obs.ctypes.data,act.ctypes.data)
+    lib.destroy_policy(controller)
+    lag=cfg.get('lag',0)
+    np.testing.assert_allclose(outputs[:len(a)-lag],a[lag:,-15:-3],atol=1e-10,rtol=1.e-10)
+    assert not a[:lag,-15:-3].any()
     print('checked',group,len(a),'ticks',r['reason'])
 
 if __name__=='__main__':
