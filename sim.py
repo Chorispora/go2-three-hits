@@ -47,14 +47,26 @@ def design(seed,group='course'):
     side=rng.choice([-1.,1.],3)
     bumps=u(.0,.032,N)
     bumps[:2]=bumps[-4:]=0.
-    return dict(seed=int(seed),group=group,y=u(-.04,.04),yaw=u(-.045,.045),
+    cfg=dict(seed=int(seed),group=group,y=u(-.04,.04),yaw=u(-.045,.045),
         q=rng.normal(0,.012,12).tolist(),mu=u(.65,1.0),
-        heights=(bumps if group in ['course','tiles'] else 0*bumps).tolist(),
+        heights=(bumps if group not in ['flat','impact'] else 0*bumps).tolist(),
         sides=side.tolist(), mass=u(3.6,4.8,3).tolist(), angle=u(.82,.98,3).tolist(),
-        lead=u(.29,.39,3).tolist(), active=group in ['course','impact'])
+        lead=u(.29,.39,3).tolist(), active=group not in ['flat','tiles'])
+    if group=='stock':
+        cfg['mu']=.40
+    if group=='stress':
+        cfg.update(mu=u(.50,.95), lag=int(rng.integers(1,3)), payload=u(.0,1.2),
+                   bias=u(-.025,.025), damping=u(.1,2.0))
+    return cfg
 
 def scene(cfg,visual=False):
-    root=ET.parse(ROOT/'model/go2.xml').getroot()
+    alt=cfg['group'] in ['unitree','stock','stress']
+    root=ET.parse(ROOT/('unitree/go2.xml' if alt else 'model/go2.xml')).getroot()
+    if alt:
+        root.remove(root.find('sensor'))
+        root.find('worldbody/body').set('name','base')
+        act=root.find('actuator')
+        act[:]=sorted(act,key=lambda a:LEGS.index(a.get('name')[:2]))
     root.remove(root.find('keyframe'))
     root.find('compiler').set('meshdir',str(ROOT/'model/assets'))
     root.find('option').set('timestep',str(DT))
@@ -66,6 +78,10 @@ def scene(cfg,visual=False):
         root.remove(root.find('asset'))
     foot=root.find('.//default[@class="foot"]/geom')
     foot.set('friction',f"{cfg['mu']} 0.02 0.01")
+    if cfg['group']=='stress':
+        inertia=wb.find('body/inertial')
+        inertia.set('mass',str(float(inertia.get('mass'))+cfg['payload']))
+        root.find('.//default[@class="go2"]/joint').set('damping',str(cfg['damping']))
     for i,n in enumerate(LEGS):
         ET.SubElement(wb.find(f'.//body[@name="{n}_calf"]'),'site',
                       name=n+'_sole',size='.027',pos='-.002 0 -.213',rgba='0 0 0 0')
@@ -105,7 +121,21 @@ def run(seed,policy='policy.cpp',group='course',record=False,debug=0):
     d=reset(m,cfg)
     lib=compile_policy(policy)
     ptr=lib.create_policy()
-    sens=d.sensordata.ctypes.data
+    obs=d.sensordata
+    sens=obs.ctypes.data
+    stress=group=='stress'
+    if stress:
+        rng=np.random.default_rng(seed+817521)
+        noise=rng.normal(size=(LIMIT,38))*np.r_[np.zeros(4),[.025]*3,[.12]*3,
+                                                [.002]*12,[.04]*12,[2.5]*4]
+        yaw_error=cfg['bias']+rng.normal(0,.001,LIMIT)
+        cs,sn=np.cos(yaw_error/2),np.sin(yaw_error/2)
+        lag=cfg['lag']
+        buf=np.zeros((lag,12))
+        sensed=np.zeros(38)
+        sent=np.zeros(12)
+        measured=sensed.ctypes.data
+        command=sent.ctypes.data
     action=d.ctrl.ctypes.data
     hammer=m.body("hammer0").id
     base=m.body('base').id
@@ -132,7 +162,16 @@ def run(seed,policy='policy.cpp',group='course',record=False,debug=0):
             d.qfrc_applied[-3+nxt]=0
             nxt+=1
         mj.mj_step1(m,d)
-        lib.tick(ptr,sens,action)
+        if stress:
+            np.add(obs,noise[k],out=sensed)
+            w,x,y,z=obs[:4]
+            a,b=cs[k],sn[k]
+            sensed[:4]=[a*w-b*z,a*x-b*y,a*y+b*x,a*z+b*w]
+            lib.tick(ptr,measured,command)
+            d.ctrl[:]=buf[k%lag]
+            buf[k%lag]=sent
+        else:
+            lib.tick(ptr,sens,action)
         mj.mj_step2(m,d)
         if debug and k%debug==0:
             print(f'{d.time:5.2f}',np.round(np.r_[q[:3],q[4:7]*114.59,vel[:3],d.sensordata[34:38]],2),np.round(impulse,2))
@@ -151,6 +190,7 @@ def run(seed,policy='policy.cpp',group='course',record=False,debug=0):
         mincos=min(mincos,tiltcos)
         maxy=max(maxy,abs(q[1]))
         if record: trace.append(np.concatenate(([d.time],q,vel,d.sensordata,d.ctrl,impulse)))
+        if not math.isfinite(q[0]+q[1]+q[2]+tiltcos) or abs(d.time-(k+1)*DT)>1e-6: failed='numerical'
         if q[2]<.16: failed=failed or 'low'
         if tiltcos<.5735764363510462: failed=failed or 'tilt'
         if maxy>.60: failed=failed or 'lane'

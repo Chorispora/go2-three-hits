@@ -39,7 +39,7 @@ if __name__=='__main__':
     a.add_argument('--count',type=int,default=12)
     a.add_argument('--jobs',type=int,default=5)
     a.add_argument('--policy',nargs='+',default=['policy.cpp'])
-    a.add_argument('--group',nargs='+',default=['course'],choices=['course','tiles','impact','flat'])
+    a.add_argument('--group',nargs='+',default=['course'],choices=['course','tiles','impact','flat','unitree','stock','stress'])
     a.add_argument('--out',type=Path)
     args=a.parse_args()
     batch(args.policy,args.group,args.start,args.count,args.out,args.jobs)
