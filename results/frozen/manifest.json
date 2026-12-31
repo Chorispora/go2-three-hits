@@ -1,0 +1,26 @@
+{
+  "start": 90031000,
+  "count": 500,
+  "commit": "343ede7a5da836219a7ea45741299cb0e7c4be28",
+  "host": "macOS-26.7.3-arm64-arm-64bit",
+  "python": "3.12.13 (main, May 10 2026, 19:20:41) [Clang 22.1.3 ]",
+  "dependencies": {
+    "numpy": "2.6.0",
+    "mujoco-core": "4.2.0"
+  },
+  "compiler": "Apple clang version 21.0.0 (clang-2100.0.123.102)",
+  "sha256": {
+    "history/v0.cpp": "d3be7adf5e2d638f66d08bb5909ba1d77b32c72f1ddf5e125370ba3807cdbf7c",
+    "history/v1.cpp": "d6d878a2c549e28528731b00beb0f5903b1d3119082b0f5e6a81b4f304b8886b",
+    "history/v2.cpp": "cb8fb737b390f2efd02a65facc21314fa5821021cb32ac1af9044c1445916d05",
+    "history/v3.cpp": "9ef2794929c8d818b153adebcd6dcb00fed07755ead5d953de59812686c5de69",
+    "history/v4.cpp": "a233786262b2f9dcad116f3a94499e7b0d397ebc1434cbc3cd1f08c281951535",
+    "history/v5.cpp": "d25396ebf58461c9195ae94155219fc4a89d588d0e5e8c22690c95b663c7a7fe",
+    "policy.cpp": "c05acaf02c86a9a3c20a45e7d22d0fec26fa3ca30d745b077f7fd4c77407ac2d",
+    "sim.py": "16b8bbb7dba195dfb3a474c79bc0db0714a301422bedc18795b3334b593e67b1",
+    "suite.py": "a16afee4c6b0950093f42cf529902e113c7b90fe5e777606ea2cc574ef0df556",
+    "evaluate.py": "33aae4c1bacb9b6509db5ea5c207b8128da2efcfd09c8581d587cf9ecdce4a37",
+    "unitree/go2.xml": "2014a3d76e30f17ab9447d8a67bd015291f74fa4d71ae30d005f1a32bd693d4b",
+    "model/go2.xml": "50adb09a4365293e2acdaf2010ae35a82b0f09fea18ae51806fef91e310ed04a"
+  }
+}
